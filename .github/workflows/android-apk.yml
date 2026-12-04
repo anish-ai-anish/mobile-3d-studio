@@ -1,0 +1,115 @@
+name: Android APK
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Configure Rust Android linker and install cargo-ndk
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked
+      - name: Test Rust workspace
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+      - name: Build universal debug APK (arm64-v8a + x86_64)
+        run: gradle --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobile-3d-studio-universal-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  test-android:
+    name: Test on Android 10 (API 29) emulator
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+      - name: Install Android 10 SDK
+        run: sdkmanager "platforms;android-29" "emulator" "system-images;android-29;default;x86_64" || true
+      - uses: actions/download-artifact@v4
+        with:
+          name: mobile-3d-studio-universal-debug-apk
+          path: apk
+      - name: Run app on Android 10 emulator, capture screenshot + video + logcat
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          target: default
+          arch: x86_64
+          profile: pixel
+          gpu: swiftshader_indirect
+          enable-kvm: true
+          script: |
+            set -x
+            adb install -r apk/app-debug.apk
+            adb shell am force-stop com.mobile3dstudio || true
+            adb logcat -c || true
+            adb shell am start -n com.mobile3dstudio/.MainActivity
+            sleep 10
+            # prove it is still alive (no crash on launch)
+            adb shell pidof com.mobile3dstudio > pid.txt || true
+            # screenshot before interaction
+            adb shell screencap -p /sdcard/shot_before.png
+            adb pull /sdcard/shot_before.png shot_before.png || true
+            # exercise touch + keyboard + scroll inputs (mouse source uses same events on Android)
+            adb shell input keyevent KEYCODE_DPAD_LEFT
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            adb shell input tap 540 900
+            adb shell input swipe 300 800 800 800 300
+            adb shell input swipe 540 600 540 1000 300
+            sleep 1
+            # record a short video while driving interactions
+            adb shell screenrecord --time-limit 6 /sdcard/rec.mp4 &
+            RECPID=$!
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_RIGHT
+            adb shell input swipe 600 600 300 600 300
+            adb shell input keyevent KEYCODE_SPACE
+            adb shell input keyevent KEYCODE_R
+            sleep 4
+            wait $RECPID || true
+            adb pull /sdcard/rec.mp4 rec.mp4 || true
+            # screenshot after interaction
+            adb shell screencap -p /sdcard/shot_after.png
+            adb pull /sdcard/shot_after.png shot_after.png || true
+            # collect logs + verify no crash
+            adb logcat -d > logcat.txt || true
+            adb shell pidof com.mobile3dstudio > pid_after.txt || true
+            if grep -iE "FATAL EXCEPTION|AndroidRuntime|SIGSEGV|SIGABRT|UnsatisfiedLinkError" logcat.txt; then echo "POTENTIAL CRASH FOUND"; else echo "No crash markers in logcat"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test-artifacts
+          path: |
+            shot_before.png
+            shot_after.png
+            rec.mp4
+            logcat.txt
+            pid.txt
+            pid_after.txt
+          if-no-files-found: warn

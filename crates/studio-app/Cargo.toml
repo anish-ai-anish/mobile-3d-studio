@@ -1,0 +1,13 @@
+[package]
+name = "studio-app"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "studio_app"
+path = "src/lib.rs"
+
+[dependencies]
+egui = "0.29"
+studio-geometry = { path = "../geometry" }

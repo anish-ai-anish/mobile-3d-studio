@@ -1,0 +1,9 @@
+[package]
+name = "studio-geometry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "studio_geometry"
+path = "src/lib.rs"
