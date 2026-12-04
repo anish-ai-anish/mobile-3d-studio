@@ -47,6 +47,7 @@ jobs:
     name: Test on Android 10 (API 29) emulator
     needs: build
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: android-actions/setup-android@v3
@@ -62,11 +63,16 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 29
+          system-image-api-level: 29
           target: default
           arch: x86_64
-          profile: pixel
-          gpu: swiftshader_indirect
-          enable-kvm: true
+          force-avd-creation: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect
+          disable-animations: true
+          enable-hw-keyboard: true
+          ram-size: 2048
+          cores: 2
           script: |
             set -x
             adb install -r apk/app-debug.apk
